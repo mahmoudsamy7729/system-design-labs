@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quality Attributes Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◎</span>
+      <div>
+        <h1>Quality Attributes Lab</h1>
+        <p>Section 3 · Performance · Scalability · Availability · Fault Tolerance · SLOs</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="busy" class="pill pill-busy" hidden>working…</span>
+      <span id="conn" class="pill">connecting…</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- ───────────── Sidebar ───────────── -->
+    <aside class="sidebar">
+      <section class="card">
+        <h2>Scenarios</h2>
+        <div id="scenarioList" class="scenario-list"></div>
+        <div id="scenarioBox" class="scenario-box" hidden>
+          <h3 id="scTitle"></h3>
+          <div id="scSetup" class="sc-setup"></div>
+          <div id="scText" class="sc-text" dir="rtl"></div>
+          <button id="scApply" class="btn btn-primary btn-block">Set up &amp; start load</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Load generator</h2>
+        <button id="genToggle" class="btn btn-block btn-start">▶ Start load</button>
+
+        <div class="field">
+          <span>Request rate <small>(req/s, 0–5000)</small></span>
+          <div class="field-row">
+            <input id="rate" type="range" min="0" max="500" step="5" value="30" />
+            <input id="rateNum" class="num-input" type="number" min="0" max="5000" step="1" value="30" />
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Work per request <small>(ms of CPU, 0–10000; lower = faster code)</small></span>
+          <div class="field-row">
+            <input id="work" type="range" min="1" max="200" step="1" value="20" />
+            <input id="workNum" class="num-input" type="number" min="0" max="10000" step="1" value="20" />
+          </div>
+        </div>
+
+        <div class="capacity">
+          <div><span>Estimated capacity</span><b id="capVal">–</b></div>
+          <div class="bar"><i id="capBar"></i></div>
+          <small id="capText"></small>
+        </div>
+
+        <label class="toggle">
+          <input id="retries" type="checkbox" checked />
+          <span class="slider"></span>
+          <span>LB retries <small>(proxy_next_upstream)</small></span>
+        </label>
+
+        <label class="toggle">
+          <input id="shed" type="checkbox" checked />
+          <span class="slider"></span>
+          <span>Load shedding <small>(app drops requests the LB already gave up on)</small></span>
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>SLOs</h2>
+        <div class="slo-grid">
+          <label class="field"><span>p95 latency &lt; (ms)</span><input id="sloP95" type="number" min="1" value="200" /></label>
+          <label class="field"><span>Availability ≥</span>
+            <select id="sloAvail">
+              <option value="99">99% (7.3h/month)</option>
+              <option value="99.9" selected>99.9% (43.8m/month)</option>
+              <option value="99.99">99.99% (4.4m/month)</option>
+            </select>
+          </label>
+        </div>
+        <button id="reset" class="btn btn-block btn-ghost">↺ Reset stats</button>
+      </section>
+    </aside>
+
+    <!-- ───────────── Main ───────────── -->
+    <main class="main">
+      <section class="kpis">
+        <div class="kpi"><span>Throughput</span><b id="kThr">–</b><small>success req/s</small></div>
+        <div class="kpi"><span>p95 now</span><b id="kP95">–</b><small id="kP95s">ms</small></div>
+        <div class="kpi"><span>p99 now</span><b id="kP99">–</b><small>ms</small></div>
+        <div class="kpi"><span>Errors</span><b id="kErr">–</b><small>failed req/s</small></div>
+        <div class="kpi"><span>In flight</span><b id="kInf">–</b><small>waiting in queue</small></div>
+        <div class="kpi kpi-wide" id="kSloCard">
+          <span>Run summary <small id="kRunTime"></small></span>
+          <div class="slo-rows">
+            <div><i>Availability (SLI)</i><b id="kAvail">–</b><em id="kAvailSlo" class="badge">–</em></div>
+            <div><i>p95 (whole run)</i><b id="kRunP95">–</b><em id="kP95Slo" class="badge">–</em></div>
+            <div><i>Error budget used</i><b id="kBudget">–</b><div class="bar small"><i id="kBudgetBar"></i></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card cluster">
+        <div class="cluster-head">
+          <h2>Cluster</h2>
+          <div class="cluster-actions">
+            <label class="toggle small">
+              <input id="discovery" type="checkbox" />
+              <span class="slider"></span>
+              <span>Service discovery <small>(auto-remove dead instances from LB)</small></span>
+            </label>
+            <button id="heal" class="btn btn-ghost">✚ Heal all</button>
+          </div>
+        </div>
+        <div class="cluster-body">
+          <div class="client-node">
+            <div class="node-title">Load generator</div>
+            <div id="clientRate" class="node-sub">idle</div>
+          </div>
+          <div class="arrow">→</div>
+          <div id="lbCard" class="node lb-node"></div>
+          <div class="arrow">→</div>
+          <div class="instances-wrap">
+            <div id="instances" class="instances"></div>
+            <div class="scale-btns">
+              <button id="scaleUp" class="btn btn-ghost">＋ Add instance</button>
+              <button id="scaleDown" class="btn btn-ghost">－ Remove</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="charts">
+        <div class="card chart-card">
+          <h3>Throughput <small>req/s · offered vs success vs failed</small></h3>
+          <div class="chart-box"><canvas id="cThr"></canvas></div>
+        </div>
+        <div class="card chart-card">
+          <h3>Latency <small>ms · log scale · dashed = SLO</small></h3>
+          <div class="chart-box"><canvas id="cLat"></canvas></div>
+        </div>
+        <div class="card chart-card">
+          <h3>Requests per instance <small>req/s · load balancing</small></h3>
+          <div class="chart-box"><canvas id="cInst"></canvas></div>
+        </div>
+        <div class="card chart-card">
+          <h3>In-flight requests <small>queue building up = overload</small></h3>
+          <div class="chart-box"><canvas id="cInf"></canvas></div>
+        </div>
+      </section>
+
+      <section class="bottom">
+        <div class="card">
+          <h3>Errors in this run</h3>
+          <div id="errors" class="errors"><span class="muted">No errors yet</span></div>
+        </div>
+        <div class="card">
+          <h3>Event log</h3>
+          <div id="events" class="events"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

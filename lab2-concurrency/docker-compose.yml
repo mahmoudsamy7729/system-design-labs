@@ -1,0 +1,116 @@
+name: lab2
+
+x-laravel-env: &laravel-env
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_KEY: "base64:16C6RY79y0bJoOHI7kRZ1KkW5P8CF+lfQsgyqg4/LZY="   # lab only, not a secret
+  LOG_CHANNEL: stderr
+  DB_CONNECTION: pgsql
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_DATABASE: lab
+  DB_USERNAME: lab
+  DB_PASSWORD: lab
+  SESSION_DRIVER: array
+  CACHE_STORE: array
+  QUEUE_CONNECTION: sync
+  EXT_API: http://extapi:8000
+  PRODUCTS: "100000"
+
+x-fastapi-env: &fastapi-env
+  DATABASE_URL: postgresql://lab:lab@postgres:5432/lab
+  EXT_API: http://extapi:8000
+  PRODUCTS: "100000"
+  POOL_SIZE: "10"
+  THREADS: "40"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+      POSTGRES_DB: lab
+    command: ["postgres", "-c", "max_connections=300"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # keeps the seeded data between restarts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab -d lab"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Fake external API with controllable delay and error rate.
+  extapi:
+    build: ./extapi
+
+  # ── Laravel: PHP-FPM (blocking, one request per worker) ──
+  laravel:
+    build: ./laravel
+    image: lab2-laravel:latest
+    environment: *laravel-env
+    cpus: 1.0                     # same CPU budget as each FastAPI container
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # Runs once: migrations + seeder (100,000 products), then exits.
+  laravel-seed:
+    image: lab2-laravel:latest
+    environment: *laravel-env
+    command: ["sh", "-c", "php artisan migrate --force && php artisan db:seed --force"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+      laravel: { condition: service_started }
+
+  laravel-web:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./laravel/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - laravel
+
+  # ── FastAPI: same code base, three ways of writing it, one worker each ──
+  fastapi-async:
+    build: ./fastapi
+    image: lab2-fastapi:latest
+    environment: { <<: *fastapi-env, VARIANT: async }
+    cpus: 1.0
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  fastapi-sync:
+    image: lab2-fastapi:latest
+    environment: { <<: *fastapi-env, VARIANT: sync }
+    cpus: 1.0
+    depends_on:
+      postgres: { condition: service_healthy }
+      fastapi-async: { condition: service_started }
+
+  fastapi-blocking:
+    image: lab2-fastapi:latest
+    environment: { <<: *fastapi-env, VARIANT: blocking }
+    cpus: 1.0
+    depends_on:
+      postgres: { condition: service_healthy }
+      fastapi-async: { condition: service_started }
+
+  # Dashboard: http://localhost:8091
+  control:
+    build: ./control
+    ports:
+      - "8091:8091"
+    environment:
+      PROJECT: lab2
+      DATABASE_URL: postgresql://lab:lab@postgres:5432/lab
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - laravel-web
+      - fastapi-async
+      - fastapi-sync
+      - fastapi-blocking
+      - extapi
+
+volumes:
+  pgdata:

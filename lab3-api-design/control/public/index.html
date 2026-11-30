@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>API Design Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">{ }</span>
+      <div>
+        <h1>API Design Lab</h1>
+        <p>Section 4 · REST vs gRPC · Pagination · Race conditions · Idempotency</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="busy" class="pill pill-busy" hidden>working…</span>
+      <span id="conn" class="pill">connecting…</span>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab on" data-tab="proto"><span class="n">1</span>REST vs gRPC</button>
+    <button class="tab" data-tab="paging"><span class="n">2</span>Pagination</button>
+    <button class="tab" data-tab="orders"><span class="n">3</span>Orders: races &amp; idempotency</button>
+  </nav>
+
+  <!-- ═════════════ TAB 1: REST vs gRPC ═════════════ -->
+  <div class="layout view" id="view-proto">
+    <aside class="sidebar">
+      <section class="card">
+        <h2>What to do</h2>
+        <div class="guide" dir="rtl" data-guide="proto"></div>
+      </section>
+      <section class="card">
+        <h2>Load (same for both lanes)</h2>
+        <button class="btn btn-block btn-start" data-toggle-load>▶ Start load</button>
+        <div class="field">
+          <span>Request rate <small>(req/s per lane)</small></span>
+          <div class="field-row">
+            <input data-rate-slider type="range" min="0" max="500" step="5" />
+            <input data-rate-num class="num-input" type="number" min="0" max="5000" />
+          </div>
+        </div>
+        <div class="field">
+          <span>Operation</span>
+          <div class="seg" id="opSeg" style="grid-template-columns:1fr 1fr">
+            <button data-op="get">Get 1 product</button>
+            <button data-op="list">List N products</button>
+          </div>
+        </div>
+        <label class="field" id="sizeField"><span>Products per response (N, 1–1000)</span><input id="protoSize" type="number" min="1" max="1000" /></label>
+        <label class="toggle">
+          <input id="gzip" type="checkbox" />
+          <span class="slider"></span>
+          <span>gzip compression <small>(REST: Accept-Encoding · gRPC: message compression)</small></span>
+        </label>
+        <button class="btn btn-block btn-ghost" style="margin-top:14px" data-reset>↺ Reset stats</button>
+      </section>
+    </aside>
+    <main class="main">
+      <section class="lanes">
+        <div class="card lane A" id="protoLaneA"></div>
+        <div class="card lane B" id="protoLaneB"></div>
+      </section>
+      <section class="card">
+        <h3>What the payload size means on a real network</h3>
+        <div class="table-wrap"><table class="rtable" id="linkTable"></table></div>
+      </section>
+      <section class="charts">
+        <div class="card chart-card"><h3>Throughput <small>successful req/s</small></h3><div class="chart-box"><canvas id="cThrP"></canvas></div></div>
+        <div class="card chart-card"><h3>Latency <small>p95 solid · p50 dashed</small></h3><div class="chart-box"><canvas id="cLatP"></canvas></div></div>
+        <div class="card chart-card"><h3>Payload per response <small>bytes on the wire</small></h3><div class="chart-box"><canvas id="cBytes"></canvas></div></div>
+        <div class="card chart-card"><h3>Bandwidth used <small>MB/s</small></h3><div class="chart-box"><canvas id="cBw"></canvas></div></div>
+      </section>
+      <section class="servers" id="protoServers" style="grid-template-columns:repeat(3,minmax(0,1fr))"></section>
+    </main>
+  </div>
+
+  <!-- ═════════════ TAB 2: Pagination ═════════════ -->
+  <div class="layout view" id="view-paging" hidden>
+    <aside class="sidebar">
+      <section class="card">
+        <h2>What to do</h2>
+        <div class="guide" dir="rtl" data-guide="paging"></div>
+      </section>
+      <section class="card">
+        <h2>Live load: one page, both ways</h2>
+        <button class="btn btn-block btn-start" data-toggle-load>▶ Start load</button>
+        <div class="field">
+          <span>Request rate <small>(req/s per lane)</small></span>
+          <div class="field-row">
+            <input data-rate-slider type="range" min="0" max="500" step="5" />
+            <input data-rate-num class="num-input" type="number" min="0" max="5000" />
+          </div>
+        </div>
+        <div class="field">
+          <span>Page depth <small>(rows to skip, 0–999,999)</small></span>
+          <div class="field-row">
+            <input id="depthSlider" type="range" min="0" max="999000" step="1000" />
+            <input id="depthNum" class="num-input" type="number" min="0" max="999999" style="width:100px" />
+          </div>
+        </div>
+        <label class="field"><span>Page size</span><input id="pageSize" type="number" min="1" max="500" /></label>
+        <button class="btn btn-block btn-ghost" style="margin-top:14px" data-reset>↺ Reset stats</button>
+      </section>
+    </aside>
+    <main class="main">
+      <section class="lanes">
+        <div class="card lane A" id="pagingLaneA"></div>
+        <div class="card lane B" id="pagingLaneB"></div>
+      </section>
+      <section class="charts">
+        <div class="card chart-card"><h3>Latency per page <small>p95 solid · p50 dashed · log scale</small></h3><div class="chart-box"><canvas id="cLatG"></canvas></div></div>
+        <div class="card chart-card"><h3>Throughput <small>pages/s</small></h3><div class="chart-box"><canvas id="cThrG"></canvas></div></div>
+      </section>
+      <section class="split2">
+        <div class="card">
+          <h3>Experiment A · Depth sweep <small>median time for one page at each depth</small></h3>
+          <div class="exp-actions" style="margin-top:0"><button class="btn btn-primary" id="runSweep">▶ Run depth sweep</button></div>
+          <div class="chart-box" style="height:200px;margin-top:12px"><canvas id="cSweep"></canvas></div>
+          <div class="table-wrap"><table class="rtable" id="sweepTable"></table></div>
+        </div>
+        <div class="card">
+          <h3>Experiment B · Consistency <small>walk pages while others insert/delete</small></h3>
+          <div class="exp-grid">
+            <label class="field"><span>Pages to walk</span><input id="cPages" type="number" min="1" max="200" value="20" /></label>
+            <label class="field"><span>Page size</span><input id="cSize" type="number" min="1" max="200" value="20" /></label>
+            <label class="field"><span>Inserts per page</span><input id="cIns" type="number" min="0" max="100" value="3" /></label>
+            <label class="field"><span>Deletes per page</span><input id="cDel" type="number" min="0" max="100" value="0" /></label>
+          </div>
+          <div class="exp-actions"><button class="btn btn-primary" id="runCons">▶ Run consistency test</button></div>
+          <div class="table-wrap" style="margin-top:12px"><table class="rtable" id="consTable"></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ═════════════ TAB 3: Orders ═════════════ -->
+  <div class="layout view" id="view-orders" hidden>
+    <aside class="sidebar">
+      <section class="card">
+        <h2>What to do</h2>
+        <div class="guide" dir="rtl" data-guide="orders"></div>
+      </section>
+    </aside>
+    <main class="main">
+      <section class="card">
+        <h3>Experiment C · Flash sale <small>many buyers at the same moment, few items in stock</small></h3>
+        <div class="exp-grid">
+          <label class="field"><span>Buyers at once</span><input id="rConc" type="number" min="1" max="1000" value="100" /></label>
+          <label class="field"><span>Items in stock</span><input id="rStock" type="number" min="0" max="100000" value="10" /></label>
+          <label class="field"><span>App logic time (ms)</span><input id="rDelay" type="number" min="0" max="2000" value="20" /></label>
+          <label class="field"><span>Mode</span>
+            <select id="rMode">
+              <option value="naive">naive (read, then write)</option>
+              <option value="atomic">atomic UPDATE</option>
+              <option value="for_update">SELECT … FOR UPDATE</option>
+              <option value="optimistic">optimistic (version)</option>
+            </select>
+          </label>
+        </div>
+        <div class="exp-actions">
+          <button class="btn btn-primary" id="runRace">▶ Run this mode</button>
+          <button class="btn" id="runRaceAll">▶ Run all 4 modes</button>
+        </div>
+        <div class="table-wrap" style="margin-top:12px"><table class="rtable" id="raceTable"></table></div>
+      </section>
+
+      <section class="card">
+        <h3>Experiment D · Retries &amp; idempotency <small>client times out, retries, server already saved the order</small></h3>
+        <div class="exp-grid">
+          <label class="field"><span>Purchases</span><input id="iPurch" type="number" min="1" max="500" value="20" /></label>
+          <label class="field"><span>Client timeout (ms)</span><input id="iTimeout" type="number" min="10" max="10000" value="200" /></label>
+          <label class="field"><span>Payment time (ms)</span><input id="iPay" type="number" min="0" max="10000" value="300" /></label>
+          <label class="field"><span>Max retries</span><input id="iRetries" type="number" min="0" max="10" value="3" /></label>
+        </div>
+        <div class="exp-actions">
+          <button class="btn" id="runIdemOff">▶ Run WITHOUT Idempotency-Key</button>
+          <button class="btn btn-primary" id="runIdemOn">▶ Run WITH Idempotency-Key</button>
+        </div>
+        <div class="table-wrap" style="margin-top:12px"><table class="rtable" id="idemTable"></table></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="layout" style="padding-top:0">
+    <div></div>
+    <section class="card">
+      <h3>Event log</h3>
+      <div id="events" class="events"></div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

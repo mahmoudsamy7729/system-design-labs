@@ -1,0 +1,58 @@
+name: lab3
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+      POSTGRES_DB: lab
+    command: ["postgres", "-c", "max_connections=200"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # schema + 1,000,000 products (first start only)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab -d lab && psql -U lab -d lab -tAc 'select 1 from products limit 1' | grep -q 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  # REST + JSON (FastAPI)
+  rest-api:
+    build: ./rest-api
+    environment:
+      DATABASE_URL: postgresql://lab:lab@postgres:5432/lab
+      POOL_SIZE: "30"
+    cpus: 1.0
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # gRPC + Protobuf (same data, same DB)
+  grpc-api:
+    build:
+      context: .
+      dockerfile: grpc-api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://lab:lab@postgres:5432/lab
+      POOL_SIZE: "30"
+    cpus: 1.0
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # Dashboard: http://localhost:8092
+  control:
+    build:
+      context: .
+      dockerfile: control/Dockerfile
+    ports:
+      - "8092:8092"
+    environment:
+      PROJECT: lab3
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # only to read CPU/memory of the containers
+    depends_on:
+      - rest-api
+      - grpc-api
+
+volumes:
+  pgdata:

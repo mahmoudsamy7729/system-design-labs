@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Concurrency Models Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⇄</span>
+      <div>
+        <h1>Concurrency Models Lab</h1>
+        <p>Laravel (PHP-FPM, blocking) vs FastAPI (async) · same DB · same external API · same load</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="busy" class="pill pill-busy" hidden>working…</span>
+      <span id="conn" class="pill">connecting…</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- ───────────── Sidebar ───────────── -->
+    <aside class="sidebar">
+      <section class="card">
+        <h2>Scenarios</h2>
+        <div id="scenarioList" class="scenario-list"></div>
+        <div id="scenarioBox" class="scenario-box" hidden>
+          <h3 id="scTitle"></h3>
+          <div id="scSetup" class="sc-setup"></div>
+          <div id="scText" class="sc-text" dir="rtl"></div>
+          <button id="scApply" class="btn btn-primary btn-block">Set up &amp; start load</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Load (same for both lanes)</h2>
+        <button id="genToggle" class="btn btn-block btn-start">▶ Start load</button>
+
+        <div class="field">
+          <span>Request rate <small>(req/s per lane, 0–5000)</small></span>
+          <div class="field-row">
+            <input id="rate" type="range" min="0" max="300" step="5" value="20" />
+            <input id="rateNum" class="num-input" type="number" min="0" max="5000" value="20" />
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Endpoint</span>
+          <div class="seg" id="endpointSeg">
+            <button data-ep="db">DB query</button>
+            <button data-ep="api">External API</button>
+            <button data-ep="cpu">CPU work</button>
+          </div>
+        </div>
+
+        <div class="grid2">
+          <label class="field" data-for="db"><span>DB time (ms)</span><input id="dbMs" type="number" min="0" max="60000" value="200" /></label>
+          <label class="field" data-for="api"><span>API time (ms)</span><input id="apiMs" type="number" min="0" max="60000" value="500" /></label>
+          <label class="field" data-for="api"><span>API errors (%)</span><input id="apiFail" type="number" min="0" max="100" value="0" /></label>
+          <label class="field" data-for="cpu"><span>CPU work (ms)</span><input id="cpuMs" type="number" min="0" max="60000" value="20" /></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Lanes (who gets the load)</h2>
+        <div class="lane-pick">
+          <span class="tag" style="background:var(--laneA)">A</span>
+          <select id="laneA"></select>
+          <label class="toggle small"><input id="laneAOn" type="checkbox" checked /><span class="slider"></span></label>
+        </div>
+        <div class="lane-pick">
+          <span class="tag" style="background:var(--laneB)">B</span>
+          <select id="laneB"></select>
+          <label class="toggle small"><input id="laneBOn" type="checkbox" checked /><span class="slider"></span></label>
+        </div>
+        <button id="reset" class="btn btn-block btn-ghost" style="margin-top:14px">↺ Reset stats</button>
+      </section>
+
+      <section class="card">
+        <h2>Server knobs</h2>
+        <p class="muted" style="font-size:12px;margin:-4px 0 8px">Type a number and press Enter. Applied live.</p>
+        <table class="knobs">
+          <thead><tr><th></th><th title="Processes">Workers</th><th title="DB connections per worker">Pool</th><th title="Threads per worker (sync only)">Threads</th><th title="CPU cores for the container">CPUs</th></tr></thead>
+          <tbody>
+            <tr><td>Laravel</td>
+              <td><input data-k="laravel:workers" type="number" min="1" max="100" /></td>
+              <td class="na" title="PHP-FPM: one connection per worker">1/wkr</td>
+              <td class="na">–</td>
+              <td><input data-k="laravel:cpus" type="number" min="0.25" max="8" step="0.25" /></td></tr>
+            <tr><td>FA async</td>
+              <td><input data-k="fastapi-async:workers" type="number" min="1" max="32" /></td>
+              <td><input data-k="fastapi-async:pool" type="number" min="1" max="200" /></td>
+              <td class="na">–</td>
+              <td><input data-k="fastapi-async:cpus" type="number" min="0.25" max="8" step="0.25" /></td></tr>
+            <tr><td>FA sync</td>
+              <td><input data-k="fastapi-sync:workers" type="number" min="1" max="32" /></td>
+              <td><input data-k="fastapi-sync:pool" type="number" min="1" max="200" /></td>
+              <td><input data-k="fastapi-sync:threads" type="number" min="1" max="1000" /></td>
+              <td><input data-k="fastapi-sync:cpus" type="number" min="0.25" max="8" step="0.25" /></td></tr>
+            <tr><td>FA blocking</td>
+              <td><input data-k="fastapi-blocking:workers" type="number" min="1" max="32" /></td>
+              <td><input data-k="fastapi-blocking:pool" type="number" min="1" max="200" /></td>
+              <td class="na">–</td>
+              <td><input data-k="fastapi-blocking:cpus" type="number" min="0.25" max="8" step="0.25" /></td></tr>
+          </tbody>
+        </table>
+        <p class="muted" style="font-size:11px;margin:6px 0 0">Pool and threads are <b>per worker</b>: total DB connections = workers × pool.</p>
+        <label class="toggle small" style="margin-top:12px">
+          <input id="persistent" type="checkbox" checked />
+          <span class="slider"></span>
+          <span>Laravel persistent DB connections <small>(off = connect on every request)</small></span>
+        </label>
+        <button id="flush" class="btn btn-block btn-ghost" style="margin-top:14px" title="Restart apps that still have queued requests from the last run">⟳ Flush queued requests</button>
+      </section>
+    </aside>
+
+    <!-- ───────────── Main ───────────── -->
+    <main class="main">
+      <section class="lanes">
+        <div class="card lane A" id="laneCardA"></div>
+        <div class="card lane B" id="laneCardB"></div>
+      </section>
+
+      <section>
+        <h2 style="margin:0 0 10px">Inside the servers <small class="muted" style="text-transform:none;letter-spacing:0">live, every second</small></h2>
+        <div class="servers" id="servers"></div>
+      </section>
+
+      <section class="charts">
+        <div class="card chart-card">
+          <h3>Throughput <small>successful req/s · dashed = offered load</small></h3>
+          <div class="chart-box"><canvas id="cThr"></canvas></div>
+        </div>
+        <div class="card chart-card">
+          <h3>Latency <small>p95 solid · p50 dashed · log scale</small></h3>
+          <div class="chart-box"><canvas id="cLat"></canvas></div>
+        </div>
+        <div class="card chart-card">
+          <h3>Waiting requests <small>in flight from the client side = queue</small></h3>
+          <div class="chart-box"><canvas id="cInf"></canvas></div>
+        </div>
+        <div class="card chart-card">
+          <h3>Concurrency inside the server <small>requests being worked on at the same time</small></h3>
+          <div class="chart-box"><canvas id="cConc"></canvas></div>
+        </div>
+      </section>
+
+      <section class="bottom">
+        <div class="card">
+          <h3>Errors in this run</h3>
+          <div id="errors" class="errors"></div>
+        </div>
+        <div class="card">
+          <h3>Event log</h3>
+          <div id="events" class="events"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

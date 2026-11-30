@@ -1,0 +1,25 @@
+// The same product data as the REST API, as a gRPC contract.
+// Protobuf sends field NUMBERS (not names) in a compact binary format,
+// so the same data is much smaller than JSON.
+syntax = "proto3";
+
+package catalog;
+
+message Product {
+  int64  id          = 1;
+  string name        = 2;
+  string category    = 3;
+  string description = 4;
+  double price       = 5;
+  int32  stock       = 6;
+  int64  created_at  = 7;  // unix time in milliseconds (JSON uses an ISO date string)
+}
+
+message GetProductRequest   { int64 id = 1; }
+message ListProductsRequest { int32 limit = 1; }
+message ProductList         { repeated Product items = 1; }
+
+service Catalog {
+  rpc GetProduct   (GetProductRequest)   returns (Product);
+  rpc ListProducts (ListProductsRequest) returns (ProductList);
+}

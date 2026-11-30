@@ -1,0 +1,51 @@
+name: lab1
+
+services:
+  app:
+    build: ./app
+    environment:
+      - WORK_MS=20            # each request costs 20ms of CPU, so ~50 req/s per instance
+      - DEADLINE_MS=3000      # drop requests that waited longer than the LB timeout (load shedding)
+    restart: unless-stopped   # self-healing: if the process crashes, Docker restarts it
+    deploy:
+      replicas: 3
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+
+  lb:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  # Dashboard: http://localhost:8090
+  # Has access to the Docker socket so it can kill, stop, pause, and scale instances.
+  # (Docker socket access = full control of Docker. Fine for a local lab only.)
+  control:
+    build: ./control
+    ports:
+      - "8090:8090"
+    environment:
+      - PROJECT=lab1
+      - LB_HOST=lb
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - lb
+
+  # Load-testing tool. Does not start with "up"; run it on demand:
+  #   docker compose run --rm k6 run /scripts/load.js
+  k6:
+    image: grafana/k6:0.54.0
+    profiles: ["tools"]
+    volumes:
+      - ./k6:/scripts:ro
+    environment:
+      - BASE_URL=http://lb
